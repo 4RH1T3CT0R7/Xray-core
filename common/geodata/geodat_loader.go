@@ -57,8 +57,8 @@ func loadIP(file, code string) ([]*CIDR, error) {
 
 // loadSite calls fn, in file order, with the type and value of every domain of the geosite code
 // that has all the "@"-separated attrs. It decodes the entry while reading the file instead of
-// unmarshalling it into a []*Domain, so value is only valid during fn.
-func loadSite(file, code, attrs string, fn func(Domain_Type, []byte)) error {
+// unmarshalling it into a []*Domain, so value is only valid during fn. grow, if set, gets the length of the entry first.
+func loadSite(file, code, attrs string, grow func(int), fn func(Domain_Type, []byte)) error {
 	runtime.GC() // peak mem
 	r, size, err := filesystem.OpenAsset(file)
 	if err != nil {
@@ -78,6 +78,9 @@ func loadSite(file, code, attrs string, fn func(Domain_Type, []byte)) error {
 	}
 	unmarshalErr := func(err error) error {
 		return errors.New("error unmarshal Site in ", file, ":", code).Base(err)
+	}
+	if grow != nil {
+		grow(n)
 	}
 	d := newSiteDecoder(attrs, fn)
 	for n > 0 {

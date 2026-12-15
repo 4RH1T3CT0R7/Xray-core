@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"unsafe"
@@ -37,13 +38,6 @@ var (
 	errMphBuilt     = errors.New("strmatcher: MphMatcherGroup is already built")
 )
 
-type mphEntry struct {
-	off   uint32 // pattern start in buf
-	value uint32
-	n     uint32 // pattern length
-	kind  uint8
-}
-
 // MphMatcherGroup is an implementation of MatcherGroup for Full and Domain matchers.
 // Each distinct pattern is stored once as a record in arena: its length (255 means a uvarint length follows),
 // its bytes and, if the group holds more than one distinct value, its values. A minimal perfect hash table
@@ -59,8 +53,10 @@ type MphMatcherGroup struct {
 	single uint32 // the only value if !multi
 	multi  bool
 
-	buf     []byte // build only, patterns in Add order
-	entries []mphEntry
+	// build only: the records in Add order, without values, the flags | offset of each, and their values if multi
+	buf    []byte
+	recs   []uint32
+	values []uint32
 }
 
 func NewMphMatcherGroup() *MphMatcherGroup {
@@ -81,19 +77,62 @@ func (g *MphMatcherGroup) add(pattern string, kind uint8, value uint32) {
 	if g.arena != "" {
 		panic(errMphBuilt)
 	}
-	pattern = strings.ToLower(pattern)
-	off := uint32(len(g.buf))
-	g.buf = append(g.buf, pattern...)
-	g.entries = append(g.entries, mphEntry{off: off, value: value, n: uint32(len(pattern)), kind: kind})
+	addPattern(g, strings.ToLower(pattern), mphKinds[kind], value)
+}
+
+// AddPattern adds a full or domain pattern that is lowercase already, with no Matcher made for it.
+func (g *MphMatcherGroup) AddPattern(pattern []byte, full bool, value uint32) {
+	flag := uint32(mphDomain)
+	if full {
+		flag = mphFull
+	}
+	addPattern(g, pattern, flag, value)
+}
+
+// Grow makes room for about size more bytes of patterns.
+func (g *MphMatcherGroup) Grow(size int) {
+	g.buf = slices.Grow(g.buf, size)
+}
+
+func addPattern[T string | []byte](g *MphMatcherGroup, pattern T, flag uint32, value uint32) {
+	addRecord(g, pattern, flag, value)
 	if len(pattern) > 0 && pattern[0] == '.' {
 		// ".x" has always matched "*.x" as well, so it also gets a parent-only record for "x"
-		g.entries = append(g.entries, mphEntry{off: off + 1, value: value, n: uint32(len(pattern) - 1), kind: mphKindParent})
+		addRecord(g, pattern[1:], mphParent, value)
 	}
 }
 
-func (g *MphMatcherGroup) key(i uint32) []byte {
-	e := &g.entries[i]
-	return g.buf[e.off : e.off+e.n]
+func addRecord[T string | []byte](g *MphMatcherGroup, pattern T, flag uint32, value uint32) {
+	if len(g.recs) == 0 {
+		g.single = value
+	} else if value != g.single && !g.multi {
+		g.multi = true
+		g.values = slices.Repeat([]uint32{g.single}, len(g.recs))
+	}
+	if g.multi {
+		g.values = append(g.values, value)
+	}
+	g.recs = append(g.recs, flag|uint32(len(g.buf))&mphOffMask) // Build fails if an offset does not fit
+	g.buf = append(appendMphLen(g.buf, len(pattern)), pattern...)
+}
+
+func appendMphLen(b []byte, n int) []byte {
+	if n < 255 {
+		return append(b, byte(n))
+	}
+	return binary.AppendUvarint(append(b, 255), uint64(n))
+}
+
+// bufKey returns the pattern of a record in buf.
+func (g *MphMatcherGroup) bufKey(rec uint32) []byte {
+	b := g.buf[rec&mphOffMask:]
+	n, b := uint64(b[0]), b[1:]
+	if n == 255 {
+		var w int
+		n, w = binary.Uvarint(b)
+		b = b[w:]
+	}
+	return b[:n]
 }
 
 // Build builds the hash table. It must be called once, after the last Add.
@@ -101,10 +140,11 @@ func (g *MphMatcherGroup) Build() error {
 	if g.arena != "" {
 		return errMphBuilt
 	}
-	if uint64(len(g.buf)) > math.MaxUint32 {
+	if len(g.buf) > mphOffMask {
 		return errors.New("too many rules for MphMatcherGroup")
 	}
 	recs := g.writeRecords()
+	runtime.GC() // peak mem: the patterns as they were added may still be there
 	if len(g.arena) > mphOffMask {
 		return errors.New("too many rules for MphMatcherGroup")
 	}
@@ -121,77 +161,83 @@ func (g *MphMatcherGroup) Build() error {
 	return errMphCollision
 }
 
-// writeRecords writes one record per distinct pattern to arena and returns flags | offset of each.
+// writeRecords makes arena of one record per distinct pattern and returns flags | offset of each.
 func (g *MphMatcherGroup) writeRecords() []uint32 {
-	g.multi = false
-	if len(g.entries) > 0 {
-		g.single = g.entries[0].value
-		for _, e := range g.entries {
-			if e.value != g.single {
-				g.multi = true
-				break
+	if !g.multi {
+		// buf holds the records as they stay, only what is added again is dropped
+		recs := g.recs
+		slices.SortFunc(recs, func(a, b uint32) int { return bytes.Compare(g.bufKey(a), g.bufKey(b)) })
+		n := 0
+		for _, rec := range recs {
+			if n > 0 && bytes.Equal(g.bufKey(recs[n-1]), g.bufKey(rec)) {
+				recs[n-1] |= rec &^ mphOffMask
+				continue
 			}
+			recs[n] = rec
+			n++
 		}
+		arena := g.buf
+		g.buf, g.recs = nil, nil
+		g.seal(arena, n == 0)
+		return recs[:n]
 	}
 	// Equal patterns become neighbours in Add order, so their values keep their priority
-	order := make([]uint32, len(g.entries))
+	order := make([]uint32, len(g.recs))
 	for i := range order {
 		order[i] = uint32(i)
 	}
+	key := func(i uint32) []byte { return g.bufKey(g.recs[i]) }
 	slices.SortFunc(order, func(a, b uint32) int {
-		return cmp.Or(bytes.Compare(g.key(a), g.key(b)), cmp.Compare(a, b))
+		return cmp.Or(bytes.Compare(key(a), key(b)), cmp.Compare(a, b))
 	})
 
-	size := len(g.buf) + len(g.entries) + 2
-	if g.multi {
-		size += 3 * len(g.entries)
-	}
+	size := len(g.buf) + 2 + 3*len(g.recs)
 	arena := make([]byte, 0, size)
 	recs := make([]uint32, 0, len(order))
 	var vals [len(mphKinds)][]uint32
 	for i := 0; i < len(order); {
-		k := g.key(order[i])
+		k := key(order[i])
 		for t := range vals {
 			vals[t] = vals[t][:0]
 		}
-		for ; i < len(order) && bytes.Equal(g.key(order[i]), k); i++ {
-			e := &g.entries[order[i]]
-			if !slices.Contains(vals[e.kind], e.value) {
-				vals[e.kind] = append(vals[e.kind], e.value)
+		for ; i < len(order) && bytes.Equal(key(order[i]), k); i++ {
+			value := g.values[order[i]]
+			for t, flag := range mphKinds {
+				if g.recs[order[i]]&flag != 0 && !slices.Contains(vals[t], value) {
+					vals[t] = append(vals[t], value)
+				}
 			}
 		}
 		rec := uint32(len(arena))
-		if len(k) < 255 {
-			arena = append(arena, byte(len(k)))
-		} else {
-			arena = binary.AppendUvarint(append(arena, 255), uint64(len(k)))
-		}
-		arena = append(arena, k...)
+		arena = append(appendMphLen(arena, len(k)), k...)
 		for t, v := range vals {
 			if len(v) == 0 {
 				continue
 			}
 			rec |= mphKinds[t]
-			if g.multi {
-				arena = binary.AppendUvarint(arena, uint64(len(v)))
-				for _, x := range v {
-					arena = binary.AppendUvarint(arena, uint64(x))
-				}
+			arena = binary.AppendUvarint(arena, uint64(len(v)))
+			for _, x := range v {
+				arena = binary.AppendUvarint(arena, uint64(x))
 			}
 		}
 		recs = append(recs, rec)
 	}
+	g.buf, g.recs, g.values = nil, nil, nil
+	g.seal(arena, false)
+	return recs
+}
+
+// seal makes arena what lookups read. It is not written after this.
+func (g *MphMatcherGroup) seal(arena []byte, empty bool) {
+	if size := len(arena) + 2; cap(arena) < size || cap(arena)-size > size/32 {
+		arena = append(make([]byte, 0, size), arena...)
+	}
 	// Lookups may point one byte past a pattern, and an empty group needs a record at offset 0 for empty slots
 	arena = append(arena, 0)
-	if len(recs) == 0 {
+	if empty {
 		arena = append(arena, 0)
 	}
-	g.buf, g.entries = nil, nil
-	if cap(arena)-len(arena) > len(arena)/32 {
-		arena = slices.Clone(arena)
-	}
-	g.arena = unsafe.String(unsafe.SliceData(arena), len(arena)) // arena is not written after this
-	return recs
+	g.arena = unsafe.String(unsafe.SliceData(arena), len(arena))
 }
 
 // place fills level0, level1 and fp: records are bucketed by hash, and each bucket, largest first, gets

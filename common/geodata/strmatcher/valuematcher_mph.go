@@ -42,6 +42,23 @@ func (g *MphValueMatcher) Add(matcher Matcher, value uint32) {
 	}
 }
 
+// AddPattern adds a full or domain pattern that is lowercase already, with no Matcher made for it.
+func (g *MphValueMatcher) AddPattern(pattern []byte, full bool, value uint32) {
+	g.group().AddPattern(pattern, full, value)
+}
+
+// Grow makes room for about size more bytes of full and domain patterns.
+func (g *MphValueMatcher) Grow(size int) {
+	g.group().Grow(size)
+}
+
+func (g *MphValueMatcher) group() *MphMatcherGroup {
+	if g.mph == nil {
+		g.mph = NewMphMatcherGroup()
+	}
+	return g.mph
+}
+
 // Build implements ValueMatcher.Build.
 func (g *MphValueMatcher) Build() error {
 	if g.mph != nil {

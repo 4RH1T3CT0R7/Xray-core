@@ -60,7 +60,7 @@ func TestLoadFileRejectsOversizedEntry(t *testing.T) {
 	if _, err := loadFile("oversized.dat", "TEST"); err == nil || !strings.Contains(err.Error(), "invalid body length") {
 		t.Fatalf("want invalid body length, got %v", err)
 	}
-	if err := loadSite("oversized.dat", "TEST", "", func(Domain_Type, []byte) {}); err == nil || !strings.Contains(err.Error(), "invalid body length") {
+	if err := loadSite("oversized.dat", "TEST", "", nil, func(Domain_Type, []byte) {}); err == nil || !strings.Contains(err.Error(), "invalid body length") {
 		t.Fatalf("want invalid body length, got %v", err)
 	}
 }
@@ -209,7 +209,7 @@ func TestLoadSiteReadsInPieces(t *testing.T) {
 		want, _ := unmarshalSite(entry, attrs)
 		var got []siteEntry
 		write(bs)
-		err := loadSite("big.dat", "BIG", attrs, func(typ Domain_Type, value []byte) {
+		err := loadSite("big.dat", "BIG", attrs, nil, func(typ Domain_Type, value []byte) {
 			got = append(got, siteEntry{typ, string(value)})
 		})
 		if err != nil || !slices.Equal(got, want) {
@@ -217,7 +217,7 @@ func TestLoadSiteReadsInPieces(t *testing.T) {
 		}
 		for _, cut := range []int{30_000, len(bs) - 150_000, len(bs) - 1} {
 			write(bs[:cut])
-			if err := loadSite("big.dat", "BIG", attrs, func(Domain_Type, []byte) {}); err == nil {
+			if err := loadSite("big.dat", "BIG", attrs, nil, func(Domain_Type, []byte) {}); err == nil {
 				t.Fatalf("file cut at %d of %d: no error", cut, len(bs))
 			}
 		}
@@ -285,7 +285,7 @@ func TestLoadSiteWindowedMatchesSingleShot(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got []siteEntry
-			gotErr := loadSite("w.dat", "BIG", attrs, func(typ Domain_Type, value []byte) {
+			gotErr := loadSite("w.dat", "BIG", attrs, nil, func(typ Domain_Type, value []byte) {
 				got = append(got, siteEntry{typ, string(value)})
 			})
 			if (gotErr == nil) != (wantErr == nil) {
@@ -319,7 +319,7 @@ func TestLoadSiteLongCode(t *testing.T) {
 	}
 	collect := func(code string) ([]siteEntry, error) {
 		var got []siteEntry
-		err := loadSite("lc.dat", code, "", func(typ Domain_Type, value []byte) {
+		err := loadSite("lc.dat", code, "", nil, func(typ Domain_Type, value []byte) {
 			got = append(got, siteEntry{typ, string(value)})
 		})
 		return got, err

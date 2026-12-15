@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/xtls/xray-core/common/errors"
 	"github.com/xtls/xray-core/common/geodata/strmatcher"
@@ -117,7 +118,26 @@ func (f *CompactMphDomainMatcherFactory) getOrCreateFrom(rule *GeoSiteRule) (*st
 	errors.LogDebug(context.Background(), "geodata geosite matcher cache MISS ", key)
 
 	s := strmatcher.NewMphValueMatcher()
-	if err := loadSiteMatchers(rule, func(m strmatcher.Matcher) { s.Add(m, 0) }); err != nil {
+	var size func(int)
+	if rule.Attrs == "" {
+		// the entry is about as long as its patterns, unless attrs leave most of them out
+		size = s.Grow
+	}
+	i := 0
+	err := loadSite(rule.File, rule.Code, rule.Attrs, size, func(t Domain_Type, value []byte) {
+		i++
+		if (t == Domain_Domain || t == Domain_Full) && isLowerASCII(value) {
+			s.AddPattern(value, t == Domain_Full, 0)
+			return
+		}
+		m, err := parseDomain(&Domain{Type: t, Value: string(value)})
+		if err != nil {
+			errors.LogError(context.Background(), "ignore invalid geosite entry in ", rule.File, ":", rule.Code, " at index ", i-1, ", ", err)
+			return
+		}
+		s.Add(m, 0)
+	})
+	if err != nil {
 		return nil, err
 	}
 	if err := s.Build(); err != nil {
@@ -182,7 +202,7 @@ func (c *CompactMphDomainMatcher) MatchAny(input string) bool {
 // loadSiteMatchers calls add with a matcher for every domain of the geosite rule and logs the invalid ones.
 func loadSiteMatchers(rule *GeoSiteRule, add func(strmatcher.Matcher)) error {
 	i := 0
-	return loadSite(rule.File, rule.Code, rule.Attrs, func(t Domain_Type, value []byte) {
+	return loadSite(rule.File, rule.Code, rule.Attrs, nil, func(t Domain_Type, value []byte) {
 		m, err := parseDomain(&Domain{Type: t, Value: string(value)})
 		if err != nil {
 			errors.LogError(context.Background(), "ignore invalid geosite entry in ", rule.File, ":", rule.Code, " at index ", i, ", ", err)
@@ -191,6 +211,15 @@ func loadSiteMatchers(rule *GeoSiteRule, add func(strmatcher.Matcher)) error {
 		}
 		i++
 	})
+}
+
+func isLowerASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= utf8.RuneSelf || 'A' <= c && c <= 'Z' {
+			return false
+		}
+	}
+	return true
 }
 
 func parseDomain(d *Domain) (strmatcher.Matcher, error) {
