@@ -186,22 +186,23 @@ func TestFirefoxDataSize(t *testing.T) {
 	}
 }
 
-func TestFirefoxPathIsNotIndexed(t *testing.T) {
-	cc := &ClientConn{t: &Transport{Browser: Firefox}}
-	cc.henc = hpack.NewEncoder(&cc.hbuf)
-	for _, path := range []string{"/", "/a?b=c", "/" + strings.Repeat("x", 100), "/" + strings.Repeat("path/", 300)} {
-		var sizes []int
-		for range 2 {
-			cc.hbuf.Reset()
-			cc.writeHeader(":path", path)
-			fields, err := hpack.NewDecoder(4096, nil).DecodeFull(cc.hbuf.Bytes())
-			if err != nil || len(fields) != 1 || fields[0].Name != ":path" || fields[0].Value != path {
-				t.Fatal(fields, err)
+// The first byte has the kind of the literal and the index of the name, as captured from the browsers.
+func TestBrowserPathIsNotIndexed(t *testing.T) {
+	for browser, first := range map[Browser]byte{Chromium: 4, Firefox: 5} {
+		cc := &ClientConn{t: &Transport{Browser: browser}}
+		cc.henc = hpack.NewEncoder(&cc.hbuf)
+		for _, path := range []string{"/a?b=c", "/&&&&", "/" + strings.Repeat("x", 100), "/" + strings.Repeat("path/", 300)} {
+			for range 2 {
+				cc.hbuf.Reset()
+				cc.writeHeader(":path", path)
+				fields, err := hpack.NewDecoder(4096, nil).DecodeFull(cc.hbuf.Bytes())
+				if err != nil || len(fields) != 1 || fields[0].Name != ":path" || fields[0].Value != path {
+					t.Fatal(browser, fields, err)
+				}
+				if cc.hbuf.Bytes()[0] != first {
+					t.Errorf("browser %d, %s: first byte %#x, want %d", browser, path, cc.hbuf.Bytes()[0], first)
+				}
 			}
-			sizes = append(sizes, cc.hbuf.Len())
-		}
-		if sizes[0] != sizes[1] {
-			t.Error(path, " is indexed: ", sizes)
 		}
 	}
 }

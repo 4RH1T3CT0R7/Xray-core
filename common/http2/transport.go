@@ -1755,7 +1755,11 @@ func (cc *ClientConn) writeHeader(name, value string) {
 		cc.hbuf.Write(firefoxPath(value))
 		return
 	}
-	cc.henc.WriteField(hpack.HeaderField{Name: name, Value: value, Sensitive: cc.t.Browser == Firefox && firefoxSensitive(name, value)})
+	start, notIndexed := cc.hbuf.Len(), cc.t.Browser == Chromium && name == ":path" && value != "/" && value != "/index.html"
+	cc.henc.WriteField(hpack.HeaderField{Name: name, Value: value, Sensitive: notIndexed || cc.t.Browser == Firefox && firefoxSensitive(name, value)})
+	if notIndexed {
+		cc.hbuf.Bytes()[start] = 4 // x/net can only write "never indexed" (RFC 7541, 6.2.3) and with the second :path of the static table
+	}
 }
 
 type resAndError struct {
