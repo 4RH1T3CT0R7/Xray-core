@@ -229,10 +229,11 @@ func (c *Client) setUpHTTPTunnel(ctx context.Context, dest net.Destination, targ
 	}
 	browser := http2.Chromium
 	if config := tls.ConfigFromStreamSettings(c.parent.StreamSettings); config != nil {
-		browser = tls.GetBrowser(config.Fingerprint)
-	}
-	if browser == http2.Firefox && len(req.Header.Values("User-Agent")) == 0 {
-		req.Header.Set("User-Agent", "firefox")
+		var userAgent string
+		browser, userAgent = tls.GetBrowser(config.Fingerprint)
+		if len(req.Header.Values("User-Agent")) == 0 {
+			req.Header.Set("User-Agent", userAgent)
+		}
 	}
 	utils.TryDefaultHeadersWith(req.Header, "nav")
 

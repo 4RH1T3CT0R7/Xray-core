@@ -24,7 +24,7 @@ func TestBrowserOfFingerprint(t *testing.T) {
 	for fingerprint, want := range map[string]struct {
 		window uint32
 		agent  string
-	}{"": {6 << 20, "Chrome/"}, "firefox": {128 << 10, "Firefox/"}, "hellofirefox_148": {128 << 10, "Firefox/"}, "safari": {6 << 20, "Chrome/"}} {
+	}{"": {6 << 20, "Chrome/"}, "firefox": {128 << 10, "Firefox/"}, "hellofirefox_148": {128 << 10, "Firefox/"}, "safari": {2 << 20, "Macintosh; "}} {
 		t.Run("fingerprint="+fingerprint, func(t *testing.T) {
 			ln, err := gotls.Listen("tcp", "127.0.0.1:0", &gotls.Config{Certificates: []gotls.Certificate{pair}, NextProtos: []string{"h2"}})
 			common.Must(err)

@@ -134,7 +134,7 @@ func NewDOHResolver(ctx context.Context, config *ResolverProto, dialer *internet
 			}
 			return tlsConn, nil
 		}
-		browser := tls.GetBrowser(config.TlsConfig.Fingerprint)
+		browser, _ := tls.GetBrowser(config.TlsConfig.Fingerprint)
 		tr = &dohTransport{
 			h2: &http2.Transport{
 				Browser:         browser,

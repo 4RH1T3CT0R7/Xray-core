@@ -146,19 +146,19 @@ func createHTTPClient(parentCtx context.Context, dest net.Destination, streamSet
 	}
 
 	var gotlsConfig *gotls.Config
-	browser := http2.Chromium
+	browser, userAgent := http2.Chromium, "chrome"
 
 	if tlsConfig != nil {
 		gotlsConfig = tlsConfig.GetTLSConfig(tls.WithDestination(dest))
-		browser = tls.GetBrowser(tlsConfig.Fingerprint)
+		browser, userAgent = tls.GetBrowser(tlsConfig.Fingerprint)
 	}
 	if realityConfig != nil {
-		browser = tls.GetBrowser(realityConfig.Fingerprint)
+		browser, userAgent = tls.GetBrowser(realityConfig.Fingerprint)
 	}
 
 	transportConfig := streamSettings.ProtocolSettings.(*Config)
-	if browser == http2.Firefox && httpVersion != "3" {
-		transportConfig = transportConfig.withFirefoxHeaders()
+	if browser != http2.Chromium && httpVersion != "3" {
+		transportConfig = transportConfig.withUserAgent(userAgent)
 	}
 
 	dialContext := func(ctxInner context.Context) (net.Conn, error) {

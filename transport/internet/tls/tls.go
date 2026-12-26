@@ -247,12 +247,18 @@ func init() {
 	PresetFingerprints["randomizednoalpn"] = &randomizednoalpn
 }
 
-// GetBrowser returns whose HTTP/2 goes with a fingerprint: Firefox with those of Firefox, Chromium with any other.
-func GetBrowser(fingerprint string) http2.Browser {
-	if id := GetFingerprint(fingerprint); id != nil && id.Client == utls.HelloFirefox_Auto.Client {
-		return http2.Firefox
+// GetBrowser returns whose HTTP/2 and which special User-Agent of utils.TryDefaultHeadersWith go with a fingerprint,
+// those of Chromium unless it is one of Firefox or Safari.
+func GetBrowser(fingerprint string) (browser http2.Browser, userAgent string) {
+	if id := GetFingerprint(fingerprint); id != nil {
+		switch id.Client {
+		case utls.HelloFirefox_Auto.Client:
+			return http2.Firefox, "firefox"
+		case utls.HelloSafari_Auto.Client:
+			return http2.Safari, "safari"
+		}
 	}
-	return http2.Chromium
+	return http2.Chromium, "chrome"
 }
 
 // BrowserKeepAlivePeriod returns after how much silence the browser sends a PING.

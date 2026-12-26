@@ -67,8 +67,8 @@ func (c *Config) GetNormalizedQuery() string {
 	return query
 }
 
-// withFirefoxHeaders returns c with the default headers of Firefox, unless there is a User-Agent already.
-func (c *Config) withFirefoxHeaders() *Config {
+// withUserAgent returns c with a special User-Agent, unless there is one already.
+func (c *Config) withUserAgent(userAgent string) *Config {
 	for k := range c.Headers {
 		if strings.EqualFold(k, "User-Agent") {
 			return c
@@ -78,7 +78,7 @@ func (c *Config) withFirefoxHeaders() *Config {
 	if c.Headers == nil {
 		c.Headers = make(map[string]string)
 	}
-	c.Headers["User-Agent"] = "firefox"
+	c.Headers["User-Agent"] = userAgent
 	return c
 }
 
