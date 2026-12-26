@@ -74,6 +74,8 @@ func configFromTransport(h2 *Transport) http2Config {
 		conf.setChromiumDefaults()
 	case Firefox:
 		conf.setFirefoxDefaults()
+	case Safari:
+		conf.setSafariDefaults()
 	}
 	setConfigDefaults(&conf, false)
 	return conf

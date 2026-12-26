@@ -11,6 +11,7 @@ type Browser = httpcommon.Browser
 const (
 	Chromium = httpcommon.Chromium
 	Firefox  = httpcommon.Firefox
+	Safari   = httpcommon.Safari
 )
 
 // What Chromium 159 sends on a new connection, see net/http/http_network_session.cc and net/spdy/spdy_session.cc.
@@ -58,13 +59,15 @@ func (conf *http2Config) defaultConnWindow(window int32) {
 	}
 }
 
-// hold is how much of a window is kept before it is given back, 0 is as x/net has it.
-func (t *Transport) hold(window int32) int32 {
+// hold is how much of the window of a stream or the connection is kept before it is given back, 0 is as x/net has it.
+func (t *Transport) hold(window int32, conn bool) int32 {
 	switch t.Browser {
 	case Chromium:
 		return chromiumHold(window)
 	case Firefox:
 		return firefoxHold(window)
+	case Safari:
+		return safariHold(window, conn)
 	}
 	return 0
 }

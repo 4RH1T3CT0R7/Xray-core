@@ -188,7 +188,7 @@ func TestFirefoxDataSize(t *testing.T) {
 
 // The first byte has the kind of the literal and the index of the name, as captured from the browsers.
 func TestBrowserPathIsNotIndexed(t *testing.T) {
-	for browser, first := range map[Browser]byte{Chromium: 4, Firefox: 5} {
+	for browser, first := range map[Browser]byte{Chromium: 4, Firefox: 5, Safari: 4} {
 		cc := &ClientConn{t: &Transport{Browser: browser}}
 		cc.henc = hpack.NewEncoder(&cc.hbuf)
 		for _, path := range []string{"/a?b=c", "/&&&&", "/" + strings.Repeat("x", 100), "/" + strings.Repeat("path/", 300)} {
